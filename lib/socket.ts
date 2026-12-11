@@ -9,7 +9,6 @@ import { version } from "./version";
  */
 export class Socket extends EventEmitter {
 	private _disconnected: boolean = true;
-	private _id?: string;
 	private _messagesQueue: Array<object> = [];
 	private _socket?: WebSocket;
 	private _wsPingTimer?: any;
@@ -31,8 +30,6 @@ export class Socket extends EventEmitter {
 	}
 
 	start(id: string, token: string): void {
-		this._id = id;
-
 		const wsUrl = `${this._baseUrl}&id=${id}&token=${token}`;
 
 		if (!!this._socket || !this._disconnected) {
@@ -126,15 +123,13 @@ export class Socket extends EventEmitter {
 			return;
 		}
 
-		// If we didn't get an ID yet, we can't yet send anything so we should queue
-		// up these messages.
-		if (!this._id) {
-			this._messagesQueue.push(data);
+		if (!data.type) {
+			this.emit(SocketEventType.Error, "Invalid message");
 			return;
 		}
 
-		if (!data.type) {
-			this.emit(SocketEventType.Error, "Invalid message");
+		if (this._socket?.readyState === WebSocket.CONNECTING) {
+			this._messagesQueue.push(data);
 			return;
 		}
 
@@ -167,6 +162,7 @@ export class Socket extends EventEmitter {
 			this._socket = undefined;
 		}
 
+		this._messagesQueue = [];
 		clearTimeout(this._wsPingTimer!);
 	}
 }
