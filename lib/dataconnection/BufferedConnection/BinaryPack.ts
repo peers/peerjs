@@ -31,7 +31,7 @@ export class BinaryPack extends BufferedConnection {
 		const deserializedData = unpack(data);
 
 		// PeerJS specific message
-		const peerData = deserializedData["__peerData"];
+		const peerData = deserializedData?.["__peerData"];
 		if (peerData) {
 			if (peerData.type === "close") {
 				this.close();
