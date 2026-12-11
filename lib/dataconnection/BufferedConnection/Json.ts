@@ -15,7 +15,7 @@ export class Json extends BufferedConnection {
 		const deserializedData = this.parse(this.decoder.decode(data));
 
 		// PeerJS specific message
-		const peerData = deserializedData["__peerData"];
+		const peerData = deserializedData?.["__peerData"];
 		if (peerData && peerData.type === "close") {
 			this.close();
 			return;
