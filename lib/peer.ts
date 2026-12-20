@@ -424,10 +424,13 @@ export class Peer extends EventEmitterWithError<PeerErrorType, PeerEvents> {
 					return;
 				}
 
-				// Find messages.
-				const messages = this._getMessages(connectionId);
-				for (const message of messages) {
-					connection.handleMessage(message);
+				// Find messages. A media connection has no peer connection until
+				// answer() is called, so its messages must stay stored until then.
+				if (connection.peerConnection) {
+					const messages = this._getMessages(connectionId);
+					for (const message of messages) {
+						connection.handleMessage(message);
+					}
 				}
 
 				break;

@@ -1,5 +1,6 @@
 import "./setup";
 import { Peer } from "../lib/peer";
+import type { MediaConnection } from "../lib/mediaconnection";
 import { Server } from "mock-socket";
 import { ConnectionType, PeerErrorType, ServerMessageType } from "../lib/enums";
 import { expect, beforeAll, afterAll, describe, it } from "@jest/globals";
@@ -20,6 +21,139 @@ const createMockServer = (): Server => {
 	return mockServer;
 };
 describe("Peer", () => {
+	describe("incoming connections", () => {
+		const candidate = {
+			candidate: "candidate:1 1 UDP 2122252543 192.0.2.1 5000 typ host",
+			sdpMid: "0",
+			sdpMLineIndex: 0,
+		};
+
+		/**
+		 * Stub the parts of the fake RTCPeerConnection used by the negotiation and
+		 * collect the ICE candidates that `addIceCandidate` receives.
+		 */
+		const patchRTCPeerConnection = () => {
+			const added: unknown[] = [];
+			const proto = RTCPeerConnection.prototype as any;
+			const savedDescription = (global as any).RTCSessionDescription;
+			(global as any).RTCSessionDescription = class RTCSessionDescription {
+				constructor(readonly sdp: string) {}
+			};
+			proto.addIceCandidate = function (ice: unknown) {
+				added.push(ice);
+				return Promise.resolve();
+			};
+			proto.setRemoteDescription = function () {
+				return Promise.resolve();
+			};
+			proto.createAnswer = function () {
+				return Promise.resolve({ type: "answer", sdp: "v=0" });
+			};
+			proto.setLocalDescription = function () {
+				return Promise.resolve();
+			};
+			return {
+				added,
+				restore: () => {
+					delete proto.addIceCandidate;
+					delete proto.setRemoteDescription;
+					delete proto.createAnswer;
+					delete proto.setLocalDescription;
+					(global as any).RTCSessionDescription = savedDescription;
+				},
+			};
+		};
+
+		it("keeps ICE candidates that arrive before a media offer until answer()", async () => {
+			const spy = patchRTCPeerConnection();
+			const peer = new Peer("bob", { host: "localhost", port: 8080 });
+			const errors: unknown[] = [];
+			peer.on("error", (err: any) => {
+				if (err.type === PeerErrorType.WebRTC) {
+					errors.push(err);
+				}
+			});
+
+			try {
+				(peer as any)._handleMessage({
+					type: ServerMessageType.Candidate,
+					src: "alice",
+					payload: {
+						type: ConnectionType.Media,
+						connectionId: "mc_1",
+						candidate,
+					},
+				});
+
+				const callPromise = new Promise<MediaConnection>((resolve) =>
+					peer.once("call", resolve),
+				);
+				(peer as any)._handleMessage({
+					type: ServerMessageType.Offer,
+					src: "alice",
+					payload: {
+						type: ConnectionType.Media,
+						connectionId: "mc_1",
+						sdp: "v=0",
+					},
+				});
+				const call = await callPromise;
+
+				expect(call.peerConnection).toBeUndefined();
+				expect(errors).toEqual([]);
+				expect(spy.added).toEqual([]);
+
+				call.answer(new MediaStream());
+				await new Promise((resolve) => setTimeout(resolve, 0));
+
+				expect(errors).toEqual([]);
+				expect(spy.added).toEqual([candidate]);
+			} finally {
+				peer.destroy();
+				spy.restore();
+			}
+		});
+
+		it("still flushes ICE candidates on an incoming data offer", async () => {
+			const spy = patchRTCPeerConnection();
+			const peer = new Peer("bob", { host: "localhost", port: 8080 });
+
+			try {
+				(peer as any)._handleMessage({
+					type: ServerMessageType.Candidate,
+					src: "alice",
+					payload: {
+						type: ConnectionType.Data,
+						connectionId: "dc_1",
+						candidate,
+					},
+				});
+				const connectionPromise = new Promise((resolve) =>
+					peer.once("connection", resolve),
+				);
+				(peer as any)._handleMessage({
+					type: ServerMessageType.Offer,
+					src: "alice",
+					payload: {
+						type: ConnectionType.Data,
+						connectionId: "dc_1",
+						serialization: "binary",
+						label: "dc_1",
+						reliable: false,
+						sdp: "v=0",
+					},
+				});
+				await connectionPromise;
+				await new Promise((resolve) => setTimeout(resolve, 0));
+
+				expect(spy.added).toEqual([candidate]);
+			} finally {
+				peer.destroy();
+				spy.restore();
+			}
+		});
+	});
+
 	describe("after construct without parameters", () => {
 		it("shouldn't contains any connection", () => {
 			const peer = new Peer();
