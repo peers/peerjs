@@ -668,7 +668,7 @@ export class Peer extends EventEmitterWithError<PeerErrorType, PeerEvents> {
 
 		if (!connections) return;
 
-		for (const connection of connections) {
+		for (const connection of [...connections]) {
 			connection.close();
 		}
 	}
