@@ -1,8 +1,14 @@
 import "./setup";
 import { Peer } from "../lib/peer";
 import { Server } from "mock-socket";
-import { ConnectionType, PeerErrorType, ServerMessageType } from "../lib/enums";
-import { expect, beforeAll, afterAll, describe, it } from "@jest/globals";
+import {
+	ConnectionType,
+	PeerErrorType,
+	ServerMessageType,
+	SocketEventType,
+} from "../lib/enums";
+import type { MediaConnection } from "../lib/mediaconnection";
+import { expect, beforeAll, afterAll, describe, it, jest } from "@jest/globals";
 
 const createMockServer = (): Server => {
 	const fakeURL = "ws://localhost:8080/peerjs?key=peerjs&id=1&token=testToken";
@@ -217,6 +223,115 @@ describe("Peer", () => {
 
 		afterAll(() => {
 			mockServer.stop();
+		});
+	});
+
+	describe("cleanup multiple connections to the same peer", () => {
+		it("should close all connections to a peer on destroy()", (done) => {
+			const mockServer = new Server(
+				"ws://localhost:8081/peerjs?key=peerjs&id=1&token=testToken",
+			);
+
+			mockServer.on("connection", (socket) => {
+				socket.send(JSON.stringify({ type: ServerMessageType.Open }));
+				for (const connectionId of ["mc_1", "mc_2", "mc_3"]) {
+					socket.send(
+						JSON.stringify({
+							type: ServerMessageType.Offer,
+							src: "2",
+							payload: {
+								type: ConnectionType.Media,
+								connectionId,
+								sdp: {},
+							},
+						}),
+					);
+				}
+			});
+
+			const peer = new Peer("1", { port: 8081, host: "localhost" });
+			const connections: MediaConnection[] = [];
+			const closeSpies: ReturnType<typeof jest.spyOn>[] = [];
+
+			peer.on("call", (conn) => {
+				connections.push(conn);
+				closeSpies.push(jest.spyOn(conn, "close"));
+
+				if (connections.length === 3) {
+					try {
+						peer.destroy();
+
+						for (const spy of closeSpies) {
+							expect(spy).toHaveBeenCalledTimes(1);
+						}
+						for (const c of connections) {
+							expect(c.provider).toBeNull();
+						}
+						done();
+					} catch (err) {
+						done(err as Error);
+					} finally {
+						mockServer.stop();
+					}
+				}
+			});
+		});
+
+		it("should close all connections to a peer on Leave message", (done) => {
+			const mockServer = new Server(
+				"ws://localhost:8082/peerjs?key=peerjs&id=1&token=testToken",
+			);
+			let clientSocket: any;
+
+			mockServer.on("connection", (socket) => {
+				clientSocket = socket;
+				socket.send(JSON.stringify({ type: ServerMessageType.Open }));
+				for (const connectionId of ["mc_1", "mc_2", "mc_3"]) {
+					socket.send(
+						JSON.stringify({
+							type: ServerMessageType.Offer,
+							src: "2",
+							payload: {
+								type: ConnectionType.Media,
+								connectionId,
+								sdp: {},
+							},
+						}),
+					);
+				}
+			});
+
+			const peer = new Peer("1", { port: 8082, host: "localhost" });
+			const connections: MediaConnection[] = [];
+			const closeSpies: ReturnType<typeof jest.spyOn>[] = [];
+
+			peer.on("call", (conn) => {
+				connections.push(conn);
+				closeSpies.push(jest.spyOn(conn, "close"));
+
+				if (connections.length === 3) {
+					peer.socket.once(SocketEventType.Message, () => {
+						try {
+							for (const spy of closeSpies) {
+								expect(spy).toHaveBeenCalledTimes(1);
+							}
+							for (const c of connections) {
+								expect(c.provider).toBeNull();
+							}
+							done();
+						} catch (err) {
+							done(err as Error);
+						} finally {
+							peer.destroy();
+							mockServer.stop();
+						}
+					});
+
+					clientSocket.send(
+						JSON.stringify({ type: ServerMessageType.Leave, src: "2" }),
+					);
+				}
+			});
 		});
 	});
 });
