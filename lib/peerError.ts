@@ -33,8 +33,16 @@ export class PeerError<T extends string> extends Error {
 		if (typeof err === "string") {
 			super(err);
 		} else {
-			super();
+			super(err.message);
 			Object.assign(this, err);
+			// `name` and `stack` are non-enumerable on Error instances,
+			// so Object.assign does not copy them.
+			if (err.name) {
+				this.name = err.name;
+			}
+			if (err.stack) {
+				this.stack = err.stack;
+			}
 		}
 
 		this.type = type;
